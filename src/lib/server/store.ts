@@ -8,7 +8,7 @@ import path from "node:path";
 import type { Alert, RoomState } from "../room";
 
 /** What a device wants to be told about. */
-export type PushPrefs = { done: boolean; brk: boolean; sync: boolean };
+export type PushPrefs = { done: boolean; brk: boolean; sync: boolean; /** Missing on devices that subscribed before check-ins: on. */ check?: boolean };
 
 /** One browser or phone that agreed to notifications for a room. */
 export type PushSub = {
@@ -116,6 +116,8 @@ type Doc = {
   topics: RoomState["topics"];
   log: RoomState["log"];
   applied: string[];
+  dayEnd?: number;
+  checkIn?: number;
   createdAt: Date;
   updatedAt: Date;
   subs?: PushSub[];
@@ -129,6 +131,8 @@ const toDoc = (r: RoomRecord): Doc => ({
   topics: r.state.topics,
   log: r.state.log,
   applied: r.state.applied,
+  ...(r.state.dayEnd !== undefined ? { dayEnd: r.state.dayEnd } : {}),
+  ...(r.state.checkIn !== undefined ? { checkIn: r.state.checkIn } : {}),
   createdAt: new Date(r.createdAt),
   updatedAt: new Date(r.updatedAt),
   ...(r.subs ? { subs: r.subs } : {}),
@@ -138,7 +142,14 @@ const toDoc = (r: RoomRecord): Doc => ({
 const fromDoc = (d: Doc): RoomRecord => ({
   id: d._id,
   rev: d.rev,
-  state: { tz: d.tz, topics: d.topics, log: d.log, applied: d.applied },
+  state: {
+    tz: d.tz,
+    topics: d.topics,
+    log: d.log,
+    applied: d.applied,
+    ...(d.dayEnd != null ? { dayEnd: d.dayEnd } : {}),
+    ...(d.checkIn != null ? { checkIn: d.checkIn } : {}),
+  },
   createdAt: d.createdAt.getTime(),
   updatedAt: d.updatedAt.getTime(),
   subs: d.subs ?? [],

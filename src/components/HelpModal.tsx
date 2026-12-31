@@ -38,16 +38,40 @@ export default function HelpModal({ onClose, onTour }: { onClose: () => void; on
               <b>Create a topic</b> with a colour and a daily allowance.
             </li>
             <li>
-              <b>Press play</b> to count down. Several timers can run together.
+              <b>Press play</b> to count down. The running topic grows and the others step back. Starting a second one asks
+              whether to switch or run both.
             </li>
             <li>
               <b>Pause for a break</b> and pick 5, 10 or 15 to be reminded.
             </li>
             <li>
-              <b>Hit the limit</b> and the timer stops itself and gets a tick.
+              <b>Hit the limit</b> and the timer stops itself and gets a tick. For a Signal topic, press the tick to keep
+              going past it.
             </li>
             <li>
               <b>Read the table</b> to see your days at a glance. Hover a column title to rename, hide or archive.
+            </li>
+          </ol>
+        </section>
+
+        <section>
+          <h3>Staying on track</h3>
+          <ol className="help-steps">
+            <li>
+              <b>Does today fit?</b> The line above the cards adds up what is still planned, one topic at a time. Press it
+              to set when your day ends.
+            </li>
+            <li>
+              <b>Still on it?</b> A running timer checks in every 25 minutes. Change that, or turn it off, in the same place.
+            </li>
+            <li>
+              <b>Drifted?</b> Say so, or press the small line under any countdown, and take the time off again.
+            </li>
+            <li>
+              <b>Park a thought</b> with the cloud button and get straight back to work. Thoughts stay on this device.
+            </li>
+            <li>
+              <b>Rhythm</b>, at the top of the table, shows how often a topic gets time and how long it usually takes.
             </li>
           </ol>
         </section>

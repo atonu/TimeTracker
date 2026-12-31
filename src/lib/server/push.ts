@@ -6,13 +6,13 @@
 //   VAPID_SUBJECT                          optional contact, a https: or mailto: address
 
 import * as webpushModule from "web-push";
-import { doneToday, emptyState, type Alert, type RoomState } from "../room";
+import { checkDueAt, doneToday, emptyState, type Alert, type RoomState } from "../room";
 import { fmtGoal, validZone } from "../tracker";
 import { locked } from "./lock";
 import { getStore, type PushPrefs, type PushSub, type RoomRecord } from "./store";
 
 const MAX_SUBS = 12;
-export const DEFAULT_PREFS: PushPrefs = { done: true, brk: true, sync: false };
+export const DEFAULT_PREFS: PushPrefs = { done: true, brk: true, sync: false, check: true };
 
 // ---------- setup ----------
 
@@ -92,8 +92,8 @@ export function parseSub(x: unknown): { endpoint: string; keys: { p256dh: string
 
 export function parsePrefs(x: unknown, base: PushPrefs = DEFAULT_PREFS): PushPrefs {
   const o = (x && typeof x === "object" ? x : {}) as Partial<Record<keyof PushPrefs, unknown>>;
-  const pick = (k: keyof PushPrefs) => (typeof o[k] === "boolean" ? (o[k] as boolean) : base[k]);
-  return { done: pick("done"), brk: pick("brk"), sync: pick("sync") };
+  const pick = (k: keyof PushPrefs) => (typeof o[k] === "boolean" ? (o[k] as boolean) : (base[k] ?? true));
+  return { done: pick("done"), brk: pick("brk"), sync: pick("sync"), check: pick("check") };
 }
 
 /** Adds or refreshes a device. Creates the room record if nothing was saved yet. */
@@ -223,20 +223,24 @@ async function fire(roomId: string, alert: Alert) {
     !t.archivedAt &&
     (alert.kind === "break"
       ? t.breakUntil === alert.at
+      : alert.kind === "check"
+        ? checkDueAt(rec.state, t) === alert.at
       : (t.startedAt != null && `done:${t.id}:${t.startedAt}` === alert.key) || doneToday(rec.state, t.id, now));
   const remaining = (rec.alerts ?? []).filter((a) => a.key !== alert.key);
   if (remaining.length !== (rec.alerts ?? []).length) await getStore().patch(roomId, { alerts: remaining });
   if (!valid || !t) return;
 
-  const want = alert.kind === "done" ? "done" : "brk";
-  const targets = (rec.subs ?? []).filter((s) => s.prefs[want]);
+  const want = alert.kind === "done" ? "done" : alert.kind === "check" ? "check" : "brk";
+  const targets = (rec.subs ?? []).filter((s) => s.prefs[want] ?? want === "check");
   if (!targets.length) return;
   await sendMany(
     roomId,
     targets,
     alert.kind === "done"
       ? { title: "Goal reached", body: `${t.title}: ${fmtGoal(t.goalMs)} done for today.`, tag: `tickwell-done-${t.id}`, url: `/${roomId}` }
-      : { title: "Break over", body: `Time to get back to ${t.title}.`, tag: `tickwell-break-${t.id}`, url: `/${roomId}` },
+      : alert.kind === "check"
+        ? { title: `Still on ${t.title}?`, body: "A quick check-in. If you drifted, you can take that time back off.", tag: `tickwell-check-${t.id}`, url: `/${roomId}` }
+        : { title: "Break over", body: `Time to get back to ${t.title}.`, tag: `tickwell-break-${t.id}`, url: `/${roomId}` },
   );
 }
 

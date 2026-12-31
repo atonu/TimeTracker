@@ -1,11 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { playBurst, playChime, stopSound, unlockAudio } from "@/lib/alarm";
 import { COLORS, dayKey, fmtDuration, isRinging, keyToDate, shiftKey, uid, type Topic } from "@/lib/tracker";
 import { useAppearance } from "@/lib/useAppearance";
 import { useRouter } from "next/navigation";
-import { newRoomId } from "@/lib/room";
+import { checkDueAt, newRoomId } from "@/lib/room";
+import { rhythm, rhythmText } from "@/lib/rhythm";
 import { LAST_ROOM_KEY, useTracker } from "@/lib/useTracker";
 import AppearancePanel from "./AppearancePanel";
 import HelpModal from "./HelpModal";
@@ -13,8 +14,11 @@ import Onboarding from "./Onboarding";
 import ArchiveDialog from "./ArchiveDialog";
 import ColumnLabel from "./ColumnLabel";
 import ColumnsPanel from "./ColumnsPanel";
-import { AlarmIcon, ArchiveIcon, BrushIcon, CollapseIcon, EyeIcon, ExpandIcon, HelpIcon, PlusIcon, ShareIcon, BellIcon, NotesIcon } from "./icons";
+import { AlarmIcon, ArchiveIcon, BrushIcon, CollapseIcon, EyeIcon, ExpandIcon, HelpIcon, PlusIcon, ShareIcon, BellIcon, NotesIcon, ThoughtIcon } from "./icons";
 import GoalsDialog from "./GoalsDialog";
+import DayDialog, { DayFitPill } from "./DayFit";
+import DriftDialog from "./DriftDialog";
+import ThoughtsDialog from "./ThoughtsDialog";
 import ConfirmModal from "./ConfirmModal";
 import ShareDialog from "./ShareDialog";
 import { track } from "@/lib/analytics";
@@ -31,6 +35,8 @@ const tinyAt = () => (typeof window !== "undefined" && window.matchMedia("(max-w
 const FLY_MS = 320;
 const FADE_MS = 260; // cross-fade out
 const ENTER_MS = 400; // cross-fade in
+const LINGER_MS = 7000; // a paused card stays large this long, so its break prompt can be answered
+const UNDO_MS = 10000;
 const EYE_MS = 3000; // how long the floating eye button stays
 
 type Modal =
@@ -42,7 +48,10 @@ type Modal =
   | { kind: "share" }
   | { kind: "notify" }
   | { kind: "goals" }
-  | { kind: "confirm"; title: string; message: string; confirmLabel: string; danger?: boolean; onConfirm: () => void }
+  | { kind: "day" }
+  | { kind: "thoughts" }
+  | { kind: "drift"; id: string }
+  | { kind: "confirm"; title: string; message: string; confirmLabel: string; danger?: boolean; altLabel?: string; onAlt?: () => void; onConfirm: () => void }
   | null;
 
 export default function Tickwell({ roomId, demo = false }: { roomId: string; demo?: boolean }) {
@@ -52,6 +61,12 @@ export default function Tickwell({ roomId, demo = false }: { roomId: string; dem
     now,
     hydrated,
     status,
+    dayEnd,
+    checkIn,
+    keepGoing,
+    confirm,
+    adjust,
+    setSettings,
     start,
     pause,
     startBreak,
@@ -440,6 +455,120 @@ export default function Tickwell({ roomId, demo = false }: { roomId: string; dem
 
   const close = useCallback(() => setModal(null), []);
 
+  // ---------- One Now card ----------
+  const running = useMemo(
+    () => activeAll.filter((t) => t.startedAt != null).sort((a, b) => (b.startedAt ?? 0) - (a.startedAt ?? 0)),
+    [activeAll],
+  );
+  // The large card: what was started last, else what is on a break, else what was just paused.
+  const lastNow = useRef<{ id: string; at: number } | null>(null);
+  const runningNow = running.find((t) => !t.hidden);
+  if (runningNow) lastNow.current = { id: runningNow.id, at: now };
+  const lingering = lastNow.current && now - lastNow.current.at < LINGER_MS ? lastNow.current.id : null;
+  const nowId = runningNow?.id ?? active.find((t) => t.breakUntil != null)?.id ?? active.find((t) => t.id === lingering)?.id ?? null;
+
+  // When the large card changes, every card glides from where it was (first phase only; later phases do not move).
+  const cells = useRef(new Map<string, DOMRect>());
+  const shownNow = useRef(nowId);
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    const changed = shownNow.current !== nowId;
+    shownNow.current = nowId;
+    const still =
+      el.hasAttribute("data-compact") ||
+      el.hasAttribute("data-gliding") ||
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const next = new Map<string, DOMRect>();
+    el.querySelectorAll<HTMLElement>(".cards-row .card-cell[data-id]").forEach((c) => {
+      const id = c.dataset.id as string;
+      const to = c.getBoundingClientRect();
+      next.set(id, to);
+      const from = cells.current.get(id);
+      if (!changed || still || !from) return;
+      const dx = from.left + from.width / 2 - (to.left + to.width / 2);
+      const dy = from.top + from.height / 2 - (to.top + to.height / 2);
+      c.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: "none" }], {
+        duration: 420,
+        easing: "cubic-bezier(0.22, 0.8, 0.25, 1)",
+      });
+    });
+    cells.current = next;
+  });
+
+  /** Starting a second timer asks first: attention is on one thing at a time unless chosen otherwise. */
+  const begin = (t: Topic) => {
+    const others = running.filter((x) => x.id !== t.id);
+    if (!others.length) return start(t.id);
+    const names = others.map((x) => x.title).join(", ");
+    setModal({
+      kind: "confirm",
+      title: `Switch to ${t.title}?`,
+      message: `${names} ${others.length > 1 ? "are" : "is"} running. Switching pauses ${others.length > 1 ? "them" : "it"} and keeps the time.`,
+      confirmLabel: "Switch",
+      altLabel: others.length > 1 ? "Run all" : "Run both",
+      onAlt: () => start(t.id),
+      onConfirm: () => {
+        others.forEach((x) => pause(x.id));
+        start(t.id);
+      },
+    });
+  };
+
+  // ---------- Drift rescue ----------
+  const due = running.find((t) => {
+    const at = checkDueAt({ checkIn }, t);
+    return at != null && now >= at;
+  });
+  const dueKey = due ? `${due.id}:${checkDueAt({ checkIn }, due)}` : "";
+  useEffect(() => {
+    if (!dueKey) return;
+    playChime();
+    const before = document.title;
+    return () => {
+      document.title = before;
+    };
+  }, [dueKey]);
+  // Another tab is probably in front: say it in this tab's title too. Repeated, because Next may set its own title late.
+  useEffect(() => {
+    if (due) document.title = `Still on ${due.title}?`;
+  }, [due, now]);
+
+  const [undo, setUndo] = useState<{ id: string; title: string; ms: number } | null>(null);
+  useEffect(() => {
+    if (!undo) return;
+    const timer = setTimeout(() => setUndo(null), UNDO_MS);
+    return () => clearTimeout(timer);
+  }, [undo]);
+
+  const applyDrift = (t: Topic, ms: number, then: "go" | "stop" | "none") => {
+    if (ms > 0) {
+      adjust(t.id, -ms);
+      setUndo({ id: t.id, title: t.title, ms });
+    }
+    if (then === "stop") pause(t.id);
+    else if (then === "go") {
+      if (t.startedAt != null) confirm(t.id);
+      else {
+        const others = running.filter((x) => x.id !== t.id);
+        others.forEach((x) => pause(x.id));
+        keepGoing(t.id);
+      }
+    }
+    close();
+  };
+
+  const addThoughtTopic = (text: string) => {
+    const title = text.trim().slice(0, 50);
+    const same = (x: Topic) => !x.deleted && x.title.toLowerCase() === title.toLowerCase();
+    if (topics.length >= 100 || topics.some(same)) return false;
+    save({ id: uid(), title, color: COLORS[topics.length % COLORS.length], goalMs: 30 * 60000, kind: "signal", startedAt: null });
+    return true;
+  };
+
+  // ---------- Kind feedback ----------
+  const rhythms = useMemo(() => new Map(cols.map((t) => [t.id, rhythm(log, t.id, today)])), [cols, log, today]);
+
   const create = () => setModal({ kind: "topic", topic: null });
 
   /** Goals notepad: one signal topic of 1 hour per new entry. Returns how many were added. */
@@ -494,6 +623,8 @@ export default function Tickwell({ roomId, demo = false }: { roomId: string; dem
           (date.getFullYear() !== Number(today.slice(0, 4)) ? ` · ${date.getFullYear()}` : "");
     return { main, sub };
   };
+
+  const driftTopic = modal?.kind === "drift" ? topics.find((t) => t.id === modal.id) : undefined;
 
   /** One day of the history table. */
   const dayRow = ({ key, date }: { key: string; date: Date }) => {
@@ -620,8 +751,11 @@ export default function Tickwell({ roomId, demo = false }: { roomId: string; dem
               <NotesIcon size={20} />
               <span>Goals</span>
             </button>
+            {active.length > 0 && (
+              <DayFitPill topics={active} spent={log[today] ?? {}} now={now} dayEnd={dayEnd} onOpen={() => setModal({ kind: "day" })} />
+            )}
             <div className="sticky-top" ref={block}>
-              <div className="grid cards-row">
+              <div className={`grid cards-row${runningNow ? " focusing" : ""}`}>
                 <div className="corner">
                   <button className="goals-card" onClick={() => setModal({ kind: "goals" })} aria-label="Goals" title="Goals">
                     <NotesIcon size={20} />
@@ -635,7 +769,11 @@ export default function Tickwell({ roomId, demo = false }: { roomId: string; dem
                   </div>
                 ) : (
                   active.map((t) => (
-                    <div className={`card-cell${leaving.has(t.id) ? " leaving" : ""}${fx(t.id)}`} key={t.id}>
+                    <div
+                      className={`card-cell${leaving.has(t.id) ? " leaving" : ""}${fx(t.id)}${t.id === nowId ? " now" : ""}${t.startedAt != null ? " on" : ""}`}
+                      key={t.id}
+                      data-id={t.id}
+                    >
                       <TopicCard
                         topic={t}
                         now={now}
@@ -645,7 +783,8 @@ export default function Tickwell({ roomId, demo = false }: { roomId: string; dem
                           stopSound();
                           clearBreak(t.id);
                         }}
-                        onToggle={() => (t.startedAt != null ? pause(t.id) : start(t.id))}
+                        onToggle={() => (t.startedAt != null ? pause(t.id) : begin(t))}
+                        onFixTime={() => setModal({ kind: "drift", id: t.id })}
                         onEdit={() => setModal({ kind: "topic", topic: t })}
                         onCreate={create}
                         onArchive={() => archiveTopic(t)}
@@ -748,6 +887,34 @@ export default function Tickwell({ roomId, demo = false }: { roomId: string; dem
                     <div />
                   </div>
                 )}
+                {n > 0 && cols.some((t) => rhythms.get(t.id)?.of) && (
+                  <div className="grid row rhythm-row">
+                    <div className="date-cell">
+                      <b>Rhythm</b>
+                      <small>Lately</small>
+                    </div>
+                    <div />
+                    {cols.map((t, i) => {
+                      const r = rhythms.get(t.id);
+                      const quiet = t.hidden || t.archivedAt || !r?.of;
+                      return (
+                        <div className={`cell${edge(i)}${quiet ? " dim" : ""}${fx(t.id)}`} key={t.id}>
+                          {!quiet && r && (
+                            <span>
+                              {rhythmText(r)}
+                              {r.usualMs != null && t.kind !== "noise" && (
+                                <small>
+                                  <i>planned {fmtDuration(t.goalMs)}, </i>usually {fmtDuration(r.usualMs)}
+                                </small>
+                              )}
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })}
+                    <div />
+                  </div>
+                )}
                 {days.map(dayRow)}
               </div>
             </div>
@@ -778,10 +945,48 @@ export default function Tickwell({ roomId, demo = false }: { roomId: string; dem
         </div>
       )}
 
+      {hydrated && (
+        <button className="thought-fab" onClick={() => setModal({ kind: "thoughts" })} aria-label="Park a thought" title="Park a thought">
+          <ThoughtIcon size={20} />
+        </button>
+      )}
+      {due && !modal && !tour ? (
+        <div className="nudge" role="alertdialog" aria-label={`Still on ${due.title}?`}>
+          <b>Still on {due.title}?</b>
+          <span className="nudge-actions">
+            <button className="btn-ghost" onClick={() => setModal({ kind: "drift", id: due.id })}>
+              I drifted
+            </button>
+            <button className="btn-primary" onClick={() => confirm(due.id)}>
+              Yes
+            </button>
+          </span>
+        </div>
+      ) : (
+        undo &&
+        !modal && (
+          <div className="nudge" role="status">
+            <span>
+              Took {fmtDuration(undo.ms)} off {undo.title}
+            </span>
+            <button
+              className="btn-ghost"
+              onClick={() => {
+                adjust(undo.id, undo.ms);
+                setUndo(null);
+              }}
+            >
+              Undo
+            </button>
+          </div>
+        )
+      )}
+
       {/* Outside the scroller: fixed positioning must not be trapped by its containment */}
       {modal?.kind === "topic" && (
         <TopicDialog
           topic={modal.topic}
+          rhythm={modal.topic ? rhythm(log, modal.topic.id, today) : null}
           onSave={save}
           onDelete={(id) => {
             const t = topics.find((x) => x.id === id);
@@ -845,6 +1050,11 @@ export default function Tickwell({ roomId, demo = false }: { roomId: string; dem
           message={modal.message}
           confirmLabel={modal.confirmLabel}
           danger={modal.danger}
+          altLabel={modal.altLabel}
+          onAlt={() => {
+            modal.onAlt?.();
+            close();
+          }}
           onConfirm={() => {
             modal.onConfirm();
             close();
@@ -857,6 +1067,30 @@ export default function Tickwell({ roomId, demo = false }: { roomId: string; dem
           roomId={demo ? "demo" : roomId}
           existing={topics.filter((t) => !t.deleted).map((t) => t.title)}
           onAdd={addGoalTopics}
+          onClose={close}
+        />
+      )}
+      {modal?.kind === "day" && (
+        <DayDialog
+          topics={active}
+          spent={log[today] ?? {}}
+          now={now}
+          dayEnd={dayEnd}
+          checkIn={checkIn}
+          onChange={setSettings}
+          onClose={close}
+        />
+      )}
+      {modal?.kind === "thoughts" && (
+        <ThoughtsDialog roomId={demo ? "demo" : roomId} onAddTopic={addThoughtTopic} onClose={close} />
+      )}
+      {driftTopic && (
+        <DriftDialog
+          key={driftTopic.id}
+          topic={driftTopic}
+          spentMs={log[today]?.[driftTopic.id] ?? 0}
+          sinceCheckMs={Math.max(0, now - (checkDueAt({ checkIn }, driftTopic) ?? now))}
+          onApply={(ms, then) => applyDrift(driftTopic, ms, then)}
           onClose={close}
         />
       )}

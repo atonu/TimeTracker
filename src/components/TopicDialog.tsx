@@ -1,13 +1,16 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { COLORS, uid, type Topic } from "@/lib/tracker";
+import { COLORS, fmtDuration, uid, type Topic } from "@/lib/tracker";
+import { rhythmText, suggestedGoal, type Rhythm } from "@/lib/rhythm";
 import ConfirmInline from "./ConfirmInline";
 import { CheckIcon } from "./icons";
 
 type Props = {
   /** Existing topic to edit, or null to create a new one. */
   topic: Topic | null;
+  /** What the history says about this topic. */
+  rhythm: Rhythm | null;
   onSave: (t: Topic) => void;
   onDelete: (id: string) => void;
   onClose: () => void;
@@ -16,7 +19,7 @@ type Props = {
 const NOISE_COLOR = "#c9c9ce"; // noise topics are always light gray
 const PRESETS = [30, 60, 120, 180, 240];
 
-export default function TopicDialog({ topic, onSave, onDelete, onClose }: Props) {
+export default function TopicDialog({ topic, rhythm, onSave, onDelete, onClose }: Props) {
   const [title, setTitle] = useState(topic?.title ?? "");
   const [color, setColor] = useState(topic?.color ?? COLORS[0]);
   const initial = Math.round((topic?.goalMs ?? 30 * 60e3) / 60000);
@@ -33,6 +36,9 @@ export default function TopicDialog({ topic, onSave, onDelete, onClose }: Props)
   }, [onClose]);
 
   const totalMin = hours * 60 + minutes;
+  // A noise topic using less than its limit is good news, so its plan is never questioned.
+  const usual = kind === "signal" ? (rhythm?.usualMs ?? null) : null;
+  const better = suggestedGoal(totalMin * 60000, usual);
   const valid = title.trim().length > 0 && totalMin > 0 && totalMin <= 24 * 60;
 
   const submit = (e: React.FormEvent) => {
@@ -101,6 +107,17 @@ export default function TopicDialog({ topic, onSave, onDelete, onClose }: Props)
               </button>
             ))}
           </div>
+          {rhythm && rhythm.of > 0 && (
+            <p className="usual">
+              {rhythmText(rhythm)}
+              {usual != null && ` · usually ${fmtDuration(usual)}`}
+              {better != null && (
+                <button type="button" className="link" onClick={() => setTotal(better / 60000)}>
+                  Plan {fmtDuration(better)}
+                </button>
+              )}
+            </p>
+          )}
         </div>
 
         <div className="field">

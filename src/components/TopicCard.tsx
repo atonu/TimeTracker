@@ -23,13 +23,17 @@ type Props = {
   onReset: () => void;
   onSetBreak: (ms: number) => void;
   onStopAlarm: () => void;
+  /** Opens today's time: take some off, or keep going past a finished goal. */
+  onFixTime: () => void;
 };
 
-export default function TopicCard({ topic, now, spentMs, onToggle, onEdit, onCreate, onArchive, onReset, onSetBreak, onStopAlarm }: Props) {
+export default function TopicCard({ topic, now, spentMs, onToggle, onEdit, onCreate, onArchive, onReset, onSetBreak, onStopAlarm, onFixTime }: Props) {
   const running = topic.startedAt != null;
   const progress = topic.goalMs > 0 ? spentMs / topic.goalMs : 0;
-  const done = progress >= 1;
-  const { hm, s } = clock(Math.max(0, topic.goalMs - spentMs));
+  const reached = progress >= 1;
+  const done = reached && !running; // a topic that runs past its goal is not finished yet
+  const { hm, s } = clock(Math.abs(topic.goalMs - spentMs));
+  const extra = spentMs - topic.goalMs >= 1000; // past the goal: count up
 
   const ringing = isRinging(topic, now);
   const pending = topic.breakUntil != null && !ringing;
@@ -179,14 +183,21 @@ export default function TopicCard({ topic, now, spentMs, onToggle, onEdit, onCre
       </div>
 
       <div className="card-body">
-        <div className="time" aria-label={`${hm} remaining`}>
+        <div className={`time${extra ? " extra" : ""}`} aria-label={extra ? `${hm} past the goal` : `${hm} remaining`}>
+          {extra && "+"}
           {hm}
           <span className="sec">:{s}</span>
         </div>
       </div>
 
       <div className="card-foot">
-        <span className={`meta${pending ? " break" : ""}${done && !ringing && !pending ? " goal" : ""}`}>
+        <button
+          type="button"
+          onClick={onFixTime}
+          disabled={spentMs < 60000}
+          title={spentMs < 60000 ? undefined : "Fix today's time"}
+          className={`meta${pending ? " break" : ""}${done && !ringing && !pending ? " goal" : ""}`}
+        >
           {ringing ? (
             <>
               <span className="ring-icon">
@@ -213,7 +224,7 @@ export default function TopicCard({ topic, now, spentMs, onToggle, onEdit, onCre
               <span className="m-short">{Math.round(progress * 100)}%</span>
             </>
           )}
-        </span>
+        </button>
       </div>
 
       {ask === "on" && (
@@ -295,9 +306,9 @@ export default function TopicCard({ topic, now, spentMs, onToggle, onEdit, onCre
           </svg>
         )}
         {done ? (
-          <span className="play-btn done" aria-label="Completed" title="Completed">
+          <button className="play-btn done" onClick={onFixTime} aria-label={`${topic.title} is done for today. Options`} title="Done for today">
             <CheckIcon size={20} />
-          </span>
+          </button>
         ) : (
           <button
             className="play-btn"

@@ -4,8 +4,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { browserZone } from "./tracker";
 import { track } from "./analytics";
 
-export type PushPrefs = { done: boolean; brk: boolean; sync: boolean };
-export const DEFAULT_PREFS: PushPrefs = { done: true, brk: true, sync: false };
+export type PushPrefs = { done: boolean; brk: boolean; sync: boolean; check: boolean };
+export const DEFAULT_PREFS: PushPrefs = { done: true, brk: true, sync: false, check: true };
 
 export type PushState = {
   /** Where this device stands. */

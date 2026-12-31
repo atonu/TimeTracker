@@ -3169,3 +3169,274 @@ button.rem-custom-link:hover {
   overflow: visible;
   box-shadow: none;
 }
+
+/* ───────── "Does today fit?": one line beside the Goals button (first phase) ───────── */
+.fit-pill {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  z-index: 45;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  height: 40px;
+  padding: 0 18px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--paper);
+  color: var(--muted);
+  font-size: 13px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.fit-pill b {
+  color: var(--ink);
+  font-weight: 600;
+}
+.fit-pill > span + span::before {
+  content: "·";
+  margin: 0 8px;
+}
+.fit-pill.over {
+  border-color: #d98a1f; /* a hint, not an alarm */
+}
+.scroller[data-compact] .fit-pill {
+  display: none;
+}
+@media (max-width: 640px) {
+  .fit-pill {
+    top: 6px;
+    left: 68px;
+    right: 16px;
+    transform: none;
+    justify-content: center;
+    height: 36px;
+    padding: 0 10px;
+    font-size: 12px;
+  }
+  .fit-pill > span + span::before {
+    margin: 0 5px;
+  }
+}
+.field-hint {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+/* ───────── One Now card: large in the first phase, the rest step back while it runs ───────── */
+.scroller:not([data-compact]) .sticky-top > .cards-row > .card-cell.now {
+  order: -1;
+  flex: 0 0 100%;
+  --card-w: min(520px, calc(100cqw - 56px)); /* the countdown sizes itself from the card's width */
+  --card-h: 240px;
+  --time: 92px;
+}
+.scroller:not([data-compact]) .cards-row > .card-cell.now .card {
+  width: min(520px, 100%);
+}
+.cards-row .card-cell .card {
+  transition: opacity 0.25s ease, height var(--dur) var(--ease), box-shadow 0.25s ease;
+}
+.cards-row.focusing .card-cell:not(.on) .card {
+  opacity: 0.45;
+}
+.cards-row.focusing .card-cell:not(.on) .card:is(:hover, :focus-within, .tools-open) {
+  opacity: 1;
+}
+@media (max-width: 640px) {
+  .scroller:not([data-compact]) .sticky-top > .cards-row > .card-cell.now {
+    --card-h: 200px;
+    --time: 64px;
+  }
+}
+@media (max-height: 500px) {
+  .scroller:not([data-compact]) .sticky-top > .cards-row > .card-cell.now {
+    --card-h: 170px;
+    --time: 54px;
+  }
+}
+
+/* The line under the countdown is a button: it opens today's time */
+button.meta {
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+}
+button.meta:disabled {
+  cursor: default;
+}
+button.meta:not(:disabled):hover {
+  color: var(--ink);
+}
+.play-btn.done {
+  cursor: pointer;
+  padding: 0;
+}
+
+/* ───────── Drift rescue ───────── */
+.nudge {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  z-index: 55;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  max-width: calc(100vw - 32px);
+  padding: 10px 10px 10px 20px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 14px;
+  box-shadow: var(--shadow-md);
+}
+.nudge > :first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.nudge-actions {
+  display: flex;
+  flex: none;
+  gap: 8px;
+}
+.thought-fab {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 50;
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: var(--shadow-sm);
+}
+.thought-fab:hover {
+  box-shadow: var(--shadow-md);
+}
+@media (max-width: 640px) {
+  .thought-fab {
+    right: 16px;
+    bottom: 16px;
+  }
+  .nudge {
+    bottom: 76px;
+    width: max-content;
+  }
+}
+.dialog.thoughts h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.thought-new {
+  display: flex;
+  gap: 8px;
+}
+.thought-new input {
+  flex: 1;
+  min-width: 0;
+}
+.thought-new .btn-primary {
+  flex: none;
+}
+.thought-list {
+  display: grid;
+  gap: 4px;
+  max-height: 40dvh;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.thought-list li {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 14px;
+}
+.thought-list li > span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.drift-custom {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.dialog .drift-custom input {
+  width: 44px;
+  height: auto;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: right;
+}
+
+/* ───────── Kind feedback ───────── */
+.rhythm-row .cell {
+  padding: 0 6px;
+  font-size: 13px;
+  text-align: center;
+}
+.rhythm-row .cell small {
+  display: block;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 400;
+}
+.usual {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+.usual .link {
+  margin-left: 8px;
+}
+.dialog.drift .chips {
+  flex-wrap: wrap;
+}
+.fit-pill i,
+.rhythm-row i {
+  font-style: normal;
+}
+@media (max-width: 640px) {
+  .fit-pill i,
+  .rhythm-row i {
+    display: none; /* shorter wording on phones */
+  }
+  .rhythm-row .cell {
+    font-size: 11px;
+  }
+  .rhythm-row .cell small {
+    font-size: 10px;
+  }
+  /* phones turn icon buttons into circles; these carry words */
+  .nudge :is(.btn-primary, .btn-ghost),
+  .dialog:is(.drift, .day-dialog, .thoughts, .confirm-dialog) .actions :is(.btn-primary, .btn-ghost),
+  .thought-new .btn-primary {
+    width: auto;
+    min-width: max-content;
+    height: 40px;
+    padding: 0 16px;
+    border-radius: 999px;
+    white-space: nowrap;
+  }
+  .nudge {
+    gap: 12px;
+    padding-left: 16px;
+  }
+  .scroller:not([data-compact]) .cards-row > .card-cell.now .card {
+    padding: 28px; /* the large card has the full-size progress ring */
+  }
+}

@@ -9,18 +9,25 @@ export const MAX_TOPICS = 100;
 export const MAX_DAYS = 800;
 const MAX_APPLIED = 200;
 const DAY_MS = 86400e3;
+export const DEFAULT_DAY_END = 22 * 60;
+export const DEFAULT_CHECK_IN = 25;
 
 export type RoomState = {
   topics: Topic[];
   log: Log;
   /** IANA zone that decides where each day starts and ends for everybody in the room. */
   tz: string;
+  /** When the day is meant to end, in minutes after midnight (1440 = midnight). Missing: DEFAULT_DAY_END. */
+  dayEnd?: number;
+  /** Minutes between "Still on it?" check-ins while a timer runs. 0 = off. Missing: DEFAULT_CHECK_IN. */
+  checkIn?: number;
   /** Recently applied operation ids, so a retried request is never applied twice. */
   applied: string[];
 };
 
 export type OpBody =
-  | { t: "start"; id: string }
+  /** `over`: keep going although today's goal is already reached. */
+  | { t: "start"; id: string; over?: boolean }
   | { t: "pause"; id: string }
   | { t: "break"; id: string; ms: number }
   | { t: "clearBreak"; id: string }
@@ -33,6 +40,11 @@ export type OpBody =
   | { t: "purge"; id: string }
   | { t: "reset"; id: string }
   | { t: "settle" }
+  /** "Yes, still on it": restarts the check-in interval. */
+  | { t: "confirm"; id: string }
+  /** Corrects today's time: negative takes the most recent time away, positive gives it back. */
+  | { t: "adjust"; id: string; ms: number }
+  | { t: "settings"; dayEnd?: number; checkIn?: number }
   | { t: "replace"; topics: Topic[]; log: Log };
 
 export type Op = OpBody & {
@@ -73,6 +85,8 @@ export function sanitizeTopic(x: unknown, full = false): Topic | null {
     if (o.hidden === true) t.hidden = true;
     if (isNum(o.breakUntil, 0, TIME_MAX)) t.breakUntil = o.breakUntil;
     if (isNum(o.breakMs, 0, 24 * 3600e3)) t.breakMs = o.breakMs;
+    if (isNum(o.checkedAt, 0, TIME_MAX)) t.checkedAt = o.checkedAt;
+    if (typeof o.overDay === "string" && /^\d{4}-\d{2}-\d{2}$/.test(o.overDay)) t.overDay = o.overDay;
   }
   return t;
 }
@@ -104,6 +118,18 @@ export function parseOp(x: unknown): Op | null {
   const base = { opId: o.opId, at: isNum(o.at, 0, TIME_MAX) ? o.at : undefined };
   switch (o.t) {
     case "start":
+      return isId(o.id) ? { ...base, t: "start", id: o.id, ...(o.over === true ? { over: true } : {}) } : null;
+    case "adjust":
+      return isId(o.id) && isNum(o.ms, -DAY_MS, DAY_MS) && Math.round(o.ms) !== 0
+        ? { ...base, t: "adjust", id: o.id, ms: Math.round(o.ms) }
+        : null;
+    case "settings": {
+      const dayEnd = isNum(o.dayEnd, 1, 1440) ? Math.round(o.dayEnd) : undefined;
+      const checkIn = isNum(o.checkIn, 0, 240) ? Math.round(o.checkIn) : undefined;
+      if (dayEnd === undefined && checkIn === undefined) return null;
+      return { ...base, t: "settings", ...(dayEnd !== undefined ? { dayEnd } : {}), ...(checkIn !== undefined ? { checkIn } : {}) };
+    }
+    case "confirm":
     case "pause":
     case "clearBreak":
     case "archive":
@@ -150,13 +176,37 @@ function stopTopic(s: RoomState, id: string, endAt: number): RoomState {
 const mapTopic = (s: RoomState, id: string, f: (t: Topic) => Topic): RoomState =>
   s.topics.some((t) => t.id === id) ? { ...s, topics: s.topics.map((t) => (t.id === id ? f(t) : t)) } : s;
 
+/** Takes away or gives back time. Taking away starts with the most recent time: the running span, then today's log. */
+function adjust(s: RoomState, id: string, ms: number, now: number): RoomState {
+  const t = s.topics.find((x) => x.id === id);
+  if (!t) return s;
+  const key = dayKey(now, s.tz);
+  let next = s;
+  let rest = ms;
+  if (ms < 0 && t.startedAt != null) {
+    // Book the session up to the moment attention was lost, then carry on from now.
+    const span = Math.max(0, now - t.startedAt);
+    rest = Math.min(0, ms + span);
+    next = stopTopic(next, id, now + ms);
+    next = mapTopic(next, id, (x) => ({ ...x, startedAt: now, checkedAt: null }));
+  }
+  if (rest === 0) return next;
+  const had = next.log[key]?.[id] ?? 0;
+  const has = Math.min(DAY_MS, Math.max(0, had + rest));
+  if (has === had) return next;
+  const { [id]: _drop, ...others } = next.log[key] ?? {};
+  const log = { ...next.log, [key]: has > 0 ? { ...others, [id]: has } : others };
+  if (!Object.keys(log[key]).length) delete log[key];
+  return { ...next, log };
+}
+
 /** A timer that reaches its daily goal stops itself, exactly at the goal. */
 function settle(s: RoomState, now: number): RoomState {
   const key = dayKey(now, s.tz);
   const dayStart = startOfDay(now, s.tz);
   let next = s;
   for (const t of s.topics) {
-    if (t.startedAt == null) continue;
+    if (t.startedAt == null || t.overDay === key) continue;
     const spent = (s.log[key]?.[t.id] ?? 0) + (now - Math.max(t.startedAt, dayStart));
     if (spent >= t.goalMs) next = stopTopic(next, t.id, now - (spent - t.goalMs));
   }
@@ -167,7 +217,17 @@ function change(s: RoomState, op: Op, now: number): RoomState {
   switch (op.t) {
     case "start":
       // resuming work cancels any pending break reminder / silences its alarm
-      return mapTopic(s, op.id, (t) => (t.startedAt == null ? { ...t, startedAt: now, breakUntil: null } : t));
+      return mapTopic(s, op.id, (t) =>
+        t.startedAt == null
+          ? { ...t, startedAt: now, breakUntil: null, checkedAt: null, ...(op.over ? { overDay: dayKey(now, s.tz) } : {}) }
+          : t,
+      );
+    case "confirm":
+      return mapTopic(s, op.id, (t) => (t.startedAt != null ? { ...t, checkedAt: now } : t));
+    case "adjust":
+      return adjust(s, op.id, op.ms, now);
+    case "settings":
+      return { ...s, dayEnd: op.dayEnd ?? s.dayEnd, checkIn: op.checkIn ?? s.checkIn };
     case "pause":
       return stopTopic(s, op.id, now);
     case "break":
@@ -262,7 +322,7 @@ export function newOpId() {
 
 // ---------- alerts: things worth a push notification ----------
 
-export type AlertKind = "done" | "break";
+export type AlertKind = "done" | "break" | "check";
 
 export type Alert = {
   /** Stable id of this particular event, for example "done:<topic>:<startedAt>". */
@@ -291,10 +351,18 @@ export const doneToday = (s: RoomState, topicId: string, now: number) => {
   return !!t && t.goalMs > 0 && spentToday(s, topicId, now) >= t.goalMs;
 };
 
+/** When a running topic is due for its next check-in, or null. */
+export function checkDueAt(s: Pick<RoomState, "checkIn">, t: Topic): number | null {
+  const every = s.checkIn ?? DEFAULT_CHECK_IN;
+  if (t.startedAt == null || every <= 0) return null;
+  return Math.max(t.startedAt, t.checkedAt ?? 0) + every * 60000;
+}
+
 /**
  * Events that will need a notification, given the room as it is now:
  * - a running timer reaches its daily goal (only if that happens before the day ends)
  * - a break reminder comes due
+ * - a running timer is due for a "Still on it?" check-in
  */
 export function dueAlerts(s: RoomState, now: number): Alert[] {
   const out: Alert[] = [];
@@ -306,6 +374,12 @@ export function dueAlerts(s: RoomState, now: number): Alert[] {
       if (left > 0 && now + left < dayEnd) {
         out.push({ key: `done:${t.id}:${t.startedAt}`, kind: "done", at: now + left, topicId: t.id, title: t.title, goalMs: t.goalMs });
       }
+    }
+    const check = checkDueAt(s, t);
+    if (check != null && check > now) {
+      const left = t.goalMs - spentToday(s, t.id, now);
+      // a timer that finishes first announces that instead
+      if (left <= 0 || check < now + left) out.push({ key: `check:${t.id}:${check}`, kind: "check", at: check, topicId: t.id, title: t.title });
     }
     if (t.breakUntil != null && t.breakUntil > now) {
       out.push({ key: `break:${t.id}:${t.breakUntil}`, kind: "break", at: t.breakUntil, topicId: t.id, title: t.title });

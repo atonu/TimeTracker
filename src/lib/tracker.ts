@@ -18,6 +18,10 @@ export type Topic = {
   breakUntil?: number | null;
   /** Length of the current break, for its progress ring. */
   breakMs?: number;
+  /** When someone last confirmed they are still on this running topic. Missing: since it was started. */
+  checkedAt?: number | null;
+  /** The day (YYYY-MM-DD) this topic may run past its goal, chosen with "Keep going". */
+  overDay?: string | null;
 };
 
 export const isRinging = (t: Topic, now: number) => t.breakUntil != null && now >= t.breakUntil;
@@ -127,6 +131,19 @@ const nextDay = (t: number, tz: string | null = zone) => {
   }
   return startOfDay(startOfDay(t, tz) + 26 * 3600e3, tz); // 26 h always lands inside the next day, even on DST days
 };
+
+/** The instant today when the clock shows `mins` minutes after midnight. 1440 is the coming midnight. */
+export function atMinutes(now: number, mins: number, tz: string | null = zone) {
+  if (mins >= 1440) return nextDay(now, tz);
+  const z = tz ?? browserZone();
+  const guess = startOfDay(now, tz) + mins * 60000;
+  const p = parts(guess, z);
+  return guess + (mins - ((p.hour % 24) * 60 + p.minute)) * 60000; // clocks changed today: correct by the difference
+}
+
+/** "23:40" (or "11:40 pm", as the browser prefers) in the room's time zone. */
+export const fmtClock = (t: number, tz: string | null = zone) =>
+  new Date(t).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", timeZone: tz ?? undefined });
 
 /** Moves a YYYY-MM-DD key by whole calendar days. */
 export function shiftKey(key: string, days: number) {

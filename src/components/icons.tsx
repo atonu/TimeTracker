@@ -15,6 +15,14 @@ export const PlusIcon = ({ size = 18 }: { size?: number }) => (
   </svg>
 );
 
+/** A speech-like cloud with a dot: a parked thought. */
+export const ThoughtIcon = ({ size = 18 }: { size?: number }) => (
+  <svg {...base} width={size} height={size}>
+    <path d="M7.5 16a4.5 4.5 0 0 1-.6-8.96A5.5 5.5 0 0 1 17.4 7.6 4.3 4.3 0 0 1 16.8 16z" />
+    <circle cx="8" cy="20" r="1.2" />
+  </svg>
+);
+
 export const PencilIcon = () => (
   <svg {...base} width={15} height={15}>
     <path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16v4z" />

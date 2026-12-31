@@ -8,6 +8,7 @@ type Props = { roomId: string; onClose: () => void };
 const OPTIONS: { key: keyof PushPrefs; label: string; hint: string }[] = [
   { key: "done", label: "Goal reached", hint: "When a topic hits its time for today, even if the app is closed." },
   { key: "brk", label: "Break over", hint: "When a break ends and it is time to get back." },
+  { key: "check", label: "Check-ins", hint: "\"Still on it?\" while a timer runs. Set how often in Your day." },
   { key: "sync", label: "Started or paused elsewhere", hint: "When someone starts or pauses a timer from another device." },
 ];
 

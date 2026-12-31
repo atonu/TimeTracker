@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { applyOp, emptyState, newOpId, type Op, type OpBody, type RoomState } from "./room";
+import { applyOp, DEFAULT_CHECK_IN, DEFAULT_DAY_END, emptyState, newOpId, type Op, type OpBody, type RoomState } from "./room";
 import { deviceId } from "./usePush";
 import { track } from "./analytics";
 
@@ -15,6 +15,9 @@ const TRACKED: Record<string, string> = {
   restore: "topic_restored",
   remove: "topic_deleted",
   reset: "topic_reset",
+  confirm: "checkin_confirmed",
+  adjust: "time_adjusted",
+  settings: "day_settings_changed",
 };
 import { browserZone, dayKey, demoData, liveLog, setZone, type Log, type Topic } from "./tracker";
 
@@ -287,7 +290,7 @@ export function useTracker(roomId: string, demo = false) {
   const lastSettle = useRef(0);
   useEffect(() => {
     const today = dayKey(now, state.tz);
-    const finished = state.topics.some((t) => t.startedAt != null && (live[today]?.[t.id] ?? 0) >= t.goalMs);
+    const finished = state.topics.some((t) => t.startedAt != null && t.overDay !== today && (live[today]?.[t.id] ?? 0) >= t.goalMs);
     if (!finished || Date.now() - lastSettle.current < 2500) return;
     lastSettle.current = Date.now();
     dispatch({ t: "settle" });
@@ -295,6 +298,10 @@ export function useTracker(roomId: string, demo = false) {
 
   // ---------- actions ----------
   const start = useCallback((id: string) => dispatch({ t: "start", id }), [dispatch]);
+  const keepGoing = useCallback((id: string) => dispatch({ t: "start", id, over: true }), [dispatch]);
+  const confirm = useCallback((id: string) => dispatch({ t: "confirm", id }), [dispatch]);
+  const adjust = useCallback((id: string, ms: number) => dispatch({ t: "adjust", id, ms }), [dispatch]);
+  const setSettings = useCallback((s: { dayEnd?: number; checkIn?: number }) => dispatch({ t: "settings", ...s }), [dispatch]);
   const pause = useCallback((id: string) => dispatch({ t: "pause", id }), [dispatch]);
   const startBreak = useCallback((id: string, ms: number) => dispatch({ t: "break", id, ms }), [dispatch]);
   const clearBreak = useCallback((id: string) => dispatch({ t: "clearBreak", id }), [dispatch]);
@@ -317,6 +324,12 @@ export function useTracker(roomId: string, demo = false) {
     now,
     hydrated: loaded,
     status,
+    dayEnd: state.dayEnd ?? DEFAULT_DAY_END,
+    checkIn: state.checkIn ?? DEFAULT_CHECK_IN,
+    keepGoing,
+    confirm,
+    adjust,
+    setSettings,
     start,
     pause,
     startBreak,

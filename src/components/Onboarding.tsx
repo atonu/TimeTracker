@@ -23,12 +23,12 @@ const STEPS = [
   {
     icon: <PlayIcon />,
     title: "Start the clock",
-    body: "Press play and the time left counts down. Run as many timers as you like at once. Pause to take a break and set a reminder to come back.",
+    body: "Press play and the time left counts down. The topic you are on grows, and Tickwell asks now and then if you are still on it. Pause to take a break and set a reminder to come back.",
   },
   {
     icon: <ArchiveIcon />,
     title: "Stay within the limit",
-    body: "When a topic reaches its daily allowance it stops itself and gets a tick. The table below keeps every day's history.",
+    body: "When a topic reaches its daily allowance it stops itself and gets a tick. Press the tick if you want to keep going. The table below keeps every day's history.",
   },
   {
     icon: <BrushIcon />,

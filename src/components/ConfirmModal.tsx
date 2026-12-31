@@ -9,6 +9,9 @@ type Props = {
   cancelLabel?: string;
   /** Styles the confirm button as destructive (red). */
   danger?: boolean;
+  /** An optional second choice, between cancel and confirm. */
+  altLabel?: string;
+  onAlt?: () => void;
   onConfirm: () => void;
   onCancel: () => void;
 };
@@ -20,6 +23,8 @@ export default function ConfirmModal({
   confirmLabel = "Confirm",
   cancelLabel = "Cancel",
   danger = false,
+  altLabel,
+  onAlt,
   onConfirm,
   onCancel,
 }: Props) {
@@ -46,6 +51,11 @@ export default function ConfirmModal({
           <button ref={cancelRef} type="button" className="btn-text cancel-btn" onClick={onCancel}>
             {cancelLabel}
           </button>
+          {altLabel && (
+            <button type="button" className="btn-ghost" onClick={onAlt}>
+              {altLabel}
+            </button>
+          )}
           <button type="button" className={`btn-primary confirm-ok${danger ? " danger" : ""}`} onClick={onConfirm}>
             {confirmLabel}
           </button>

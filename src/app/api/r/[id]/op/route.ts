@@ -33,7 +33,7 @@ export async function POST(req: Request, { params }: Ctx) {
   if (op.t !== "replace" && text.length > MAX_BODY) return Response.json({ error: "too large" }, { status: 413 });
 
   try {
-    const device = typeof body.device === "string" && /^[w-]{6,40}$/.test(body.device) ? body.device : undefined;
+    const device = typeof body.device === "string" && /^[\w-]{6,40}$/.test(body.device) ? body.device : undefined;
     const room = await applyRoomOp(id, op, body.tz, device);
     return Response.json({ ...room, serverTime: Date.now() }, { headers: { "Cache-Control": "no-store" } });
   } catch {

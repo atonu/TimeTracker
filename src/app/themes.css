@@ -3440,3 +3440,17 @@ button.meta:not(:disabled):hover {
     padding: 28px; /* the large card has the full-size progress ring */
   }
 }
+
+/* Desktop cards: the hidden tools take no room, so the title always has the full line.
+   On hover they show over the end of it. */
+@media (min-width: 641px) {
+  .scroller:not([data-tiny]) .card-tools {
+    position: absolute;
+    right: 0;
+    top: 50%;
+    margin: 0;
+    translate: 0 -50%;
+    gap: 4px; /* narrow cards: leaves the colour dot visible */
+    background: var(--paper);
+  }
+}

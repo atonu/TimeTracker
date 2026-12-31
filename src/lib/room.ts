@@ -6,11 +6,24 @@ import { addSpan, COLORS, dayKey, startOfDay, type Log, type Topic } from "./tra
 
 export const ROOM_ID_RE = /^[A-Za-z0-9]{12,24}$/;
 export const MAX_TOPICS = 100;
+export const MAX_PLANS = 100;
+export const MAX_PLAN_HOURS = 9999;
 export const MAX_DAYS = 800;
 const MAX_APPLIED = 200;
 const DAY_MS = 86400e3;
 export const DEFAULT_DAY_END = 22 * 60;
 export const DEFAULT_CHECK_IN = 25;
+
+/** Something in the planner: a book, a course, with the hours set aside for all of it. */
+export type Plan = {
+  id: string;
+  title: string;
+  color: string;
+  /** Total time set aside, in ms. */
+  totalMs: number;
+  /** Time spent whose history was erased since. The rest is read from the log. */
+  pastMs?: number;
+};
 
 export type RoomState = {
   topics: Topic[];
@@ -21,6 +34,8 @@ export type RoomState = {
   dayEnd?: number;
   /** Minutes between "Still on it?" check-ins while a timer runs. 0 = off. Missing: DEFAULT_CHECK_IN. */
   checkIn?: number;
+  /** The planner. Missing: nothing was ever planned. */
+  plans?: Plan[];
   /** Recently applied operation ids, so a retried request is never applied twice. */
   applied: string[];
 };
@@ -45,6 +60,10 @@ export type OpBody =
   /** Corrects today's time: negative takes the most recent time away, positive gives it back. */
   | { t: "adjust"; id: string; ms: number }
   | { t: "settings"; dayEnd?: number; checkIn?: number }
+  | { t: "savePlan"; plan: Plan }
+  | { t: "removePlan"; id: string }
+  /** Puts a planner entry into the day: brings its topic back if there was one, else creates `topic`. */
+  | { t: "schedule"; planId: string; topic: Topic }
   | { t: "replace"; topics: Topic[]; log: Log };
 
 export type Op = OpBody & {
@@ -85,10 +104,24 @@ export function sanitizeTopic(x: unknown, full = false): Topic | null {
     if (o.hidden === true) t.hidden = true;
     if (isNum(o.breakUntil, 0, TIME_MAX)) t.breakUntil = o.breakUntil;
     if (isNum(o.breakMs, 0, 24 * 3600e3)) t.breakMs = o.breakMs;
+    if (isId(o.planId)) t.planId = o.planId;
     if (isNum(o.checkedAt, 0, TIME_MAX)) t.checkedAt = o.checkedAt;
     if (typeof o.overDay === "string" && /^\d{4}-\d{2}-\d{2}$/.test(o.overDay)) t.overDay = o.overDay;
   }
   return t;
+}
+
+export function sanitizePlan(x: unknown): Plan | null {
+  if (!x || typeof x !== "object") return null;
+  const o = x as Record<string, unknown>;
+  const title = typeof o.title === "string" ? o.title.trim().slice(0, 50) : "";
+  if (!isId(o.id) || !title || !isNum(o.totalMs, 60000, MAX_PLAN_HOURS * 3600e3 + 59 * 60000)) return null;
+  return {
+    id: o.id,
+    title,
+    color: typeof o.color === "string" && /^#[0-9a-fA-F]{3,8}$/.test(o.color) ? o.color : COLORS[0],
+    totalMs: Math.round(o.totalMs),
+  };
 }
 
 export function sanitizeLog(x: unknown): Log {
@@ -129,6 +162,15 @@ export function parseOp(x: unknown): Op | null {
       if (dayEnd === undefined && checkIn === undefined) return null;
       return { ...base, t: "settings", ...(dayEnd !== undefined ? { dayEnd } : {}), ...(checkIn !== undefined ? { checkIn } : {}) };
     }
+    case "savePlan": {
+      const plan = sanitizePlan(o.plan);
+      return plan ? { ...base, t: "savePlan", plan } : null;
+    }
+    case "schedule": {
+      const topic = sanitizeTopic(o.topic);
+      return topic && isId(o.planId) ? { ...base, t: "schedule", planId: o.planId, topic } : null;
+    }
+    case "removePlan":
     case "confirm":
     case "pause":
     case "clearBreak":
@@ -200,6 +242,51 @@ function adjust(s: RoomState, id: string, ms: number, now: number): RoomState {
   return { ...next, log };
 }
 
+/** The topic that stands for a planner entry: the one in the day, else the one put away last. */
+export function planTopic(topics: Topic[], planId: string): Topic | undefined {
+  const mine = topics.filter((t) => t.planId === planId);
+  return mine.find((t) => !t.archivedAt) ?? mine.sort((a, b) => (b.archivedAt ?? 0) - (a.archivedAt ?? 0))[0];
+}
+
+/** Time spent on every planner entry, on all days, by all topics that belong to it. */
+export function planSpent(plans: Plan[], topics: Topic[], log: Log): Record<string, number> {
+  const owner = new Map(topics.filter((t) => t.planId).map((t) => [t.id, t.planId as string]));
+  const out: Record<string, number> = {};
+  for (const p of plans) out[p.id] = p.pastMs ?? 0;
+  for (const row of Object.values(log)) {
+    for (const [id, ms] of Object.entries(row)) {
+      const plan = owner.get(id);
+      if (plan !== undefined && plan in out) out[plan] += ms;
+    }
+  }
+  return out;
+}
+
+function schedule(s: RoomState, planId: string, topic: Topic): RoomState {
+  if (!s.plans?.some((p) => p.id === planId)) return s;
+  const { title, color, goalMs, kind } = topic;
+  const old = planTopic(s.topics, planId);
+  if (old) return mapTopic(s, old.id, (t) => ({ ...t, title, color, goalMs, kind, archivedAt: null, deleted: false, hidden: false }));
+  if (s.topics.length >= MAX_TOPICS || s.topics.some((t) => t.id === topic.id)) return s;
+  return { ...s, topics: [...s.topics, { id: topic.id, title, color, goalMs, kind, startedAt: null, planId }] };
+}
+
+function savePlan(s: RoomState, plan: Plan): RoomState {
+  const plans = s.plans ?? [];
+  const old = plans.find((p) => p.id === plan.id);
+  if (!old) return plans.length >= MAX_PLANS ? s : { ...s, plans: [...plans, plan] };
+  return {
+    ...s,
+    plans: plans.map((p) => (p.id === plan.id ? { ...p, title: plan.title, color: plan.color, totalMs: plan.totalMs } : p)),
+    // its topic follows along, unless it was given a name or colour of its own
+    topics: s.topics.map((t) =>
+      t.planId === plan.id
+        ? { ...t, title: t.title === old.title ? plan.title : t.title, color: t.color === old.color ? plan.color : t.color }
+        : t,
+    ),
+  };
+}
+
 /** A timer that reaches its daily goal stops itself, exactly at the goal. */
 function settle(s: RoomState, now: number): RoomState {
   const key = dayKey(now, s.tz);
@@ -228,6 +315,19 @@ function change(s: RoomState, op: Op, now: number): RoomState {
       return adjust(s, op.id, op.ms, now);
     case "settings":
       return { ...s, dayEnd: op.dayEnd ?? s.dayEnd, checkIn: op.checkIn ?? s.checkIn };
+    case "savePlan":
+      return savePlan(s, op.plan);
+    case "removePlan":
+      // its topics stay, with all their time; they just stop counting towards a plan
+      return s.plans?.some((p) => p.id === op.id)
+        ? {
+            ...s,
+            plans: s.plans.filter((p) => p.id !== op.id),
+            topics: s.topics.map((t) => (t.planId === op.id ? { ...t, planId: null } : t)),
+          }
+        : s;
+    case "schedule":
+      return schedule(s, op.planId, op.topic);
     case "pause":
       return stopTopic(s, op.id, now);
     case "break":
@@ -268,7 +368,10 @@ function change(s: RoomState, op: Op, now: number): RoomState {
         if (Object.keys(rest).length) log[day] = rest;
       }
       const t = s.topics.find((x) => x.id === op.id);
-      return { ...s, topics: t?.deleted ? s.topics.filter((x) => x.id !== op.id) : s.topics, log };
+      // Tidying up the table must not hand finished hours back to the planner.
+      const gone = t?.planId ? Object.values(s.log).reduce((sum, row) => sum + (row[op.id] ?? 0), 0) : 0;
+      const plans = gone ? s.plans?.map((p) => (p.id === t?.planId ? { ...p, pastMs: (p.pastMs ?? 0) + gone } : p)) : s.plans;
+      return { ...s, ...(plans ? { plans } : {}), topics: t?.deleted ? s.topics.filter((x) => x.id !== op.id) : s.topics, log };
     }
     case "reset": {
       // stop the timer, drop any break reminder and forget all the time booked for this topic

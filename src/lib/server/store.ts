@@ -118,13 +118,14 @@ type Doc = {
   applied: string[];
   dayEnd?: number;
   checkIn?: number;
+  plans?: RoomState["plans"];
   createdAt: Date;
   updatedAt: Date;
   subs?: PushSub[];
   alerts?: Alert[];
 };
 
-const toDoc = (r: RoomRecord): Doc => ({
+export const toDoc = (r: RoomRecord): Doc => ({
   _id: r.id,
   rev: r.rev,
   tz: r.state.tz,
@@ -133,13 +134,14 @@ const toDoc = (r: RoomRecord): Doc => ({
   applied: r.state.applied,
   ...(r.state.dayEnd !== undefined ? { dayEnd: r.state.dayEnd } : {}),
   ...(r.state.checkIn !== undefined ? { checkIn: r.state.checkIn } : {}),
+  ...(r.state.plans ? { plans: r.state.plans } : {}),
   createdAt: new Date(r.createdAt),
   updatedAt: new Date(r.updatedAt),
   ...(r.subs ? { subs: r.subs } : {}),
   alerts: r.alerts ?? [],
 });
 
-const fromDoc = (d: Doc): RoomRecord => ({
+export const fromDoc = (d: Doc): RoomRecord => ({
   id: d._id,
   rev: d.rev,
   state: {
@@ -149,6 +151,7 @@ const fromDoc = (d: Doc): RoomRecord => ({
     applied: d.applied,
     ...(d.dayEnd != null ? { dayEnd: d.dayEnd } : {}),
     ...(d.checkIn != null ? { checkIn: d.checkIn } : {}),
+    ...(d.plans ? { plans: d.plans } : {}),
   },
   createdAt: d.createdAt.getTime(),
   updatedAt: d.updatedAt.getTime(),

@@ -38,7 +38,7 @@ export function DayFitPill({ onOpen, ...p }: FitProps & { onOpen: () => void }) 
           <span>
             <b>{dur(f.free)}</b> left<i> today</i>
           </span>
-          <span>
+          <span className={f.tomorrow ? "late" : undefined}>
             <i>done </i>by <b>{finish}</b>
           </span>
         </>

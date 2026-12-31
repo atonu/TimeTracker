@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { applyOp, DEFAULT_CHECK_IN, DEFAULT_DAY_END, emptyState, newOpId, type Op, type OpBody, type RoomState } from "./room";
+import { applyOp, DEFAULT_CHECK_IN, DEFAULT_DAY_END, emptyState, newOpId, planSpent, type Op, type OpBody, type Plan, type RoomState } from "./room";
 import { deviceId } from "./usePush";
 import { track } from "./analytics";
 
@@ -18,12 +18,17 @@ const TRACKED: Record<string, string> = {
   confirm: "checkin_confirmed",
   adjust: "time_adjusted",
   settings: "day_settings_changed",
+  savePlan: "plan_saved",
+  removePlan: "plan_removed",
+  schedule: "plan_added_to_day",
 };
 import { browserZone, dayKey, demoData, liveLog, setZone, type Log, type Topic } from "./tracker";
 
 const LEGACY_KEY = "timetracker:v1";
 export const LAST_ROOM_KEY = "tickwell:lastRoom";
 export const IMPORT_KEY = "tickwell:importInto";
+
+const NO_PLANS: Plan[] = [];
 
 export type SyncStatus = "connecting" | "live" | "offline";
 
@@ -285,6 +290,8 @@ export function useTracker(roomId: string, demo = false) {
 
   const live = useMemo(() => liveLog(state.log, state.topics, now, state.tz), [state, now]);
 
+  const spentOnPlan = useMemo(() => planSpent(state.plans ?? [], state.topics, live), [state, live]);
+
   // A timer that reaches its daily goal stops itself. Every device may notice; the server only
   // acts once, so the others are no-ops.
   const lastSettle = useRef(0);
@@ -307,6 +314,9 @@ export function useTracker(roomId: string, demo = false) {
   const clearBreak = useCallback((id: string) => dispatch({ t: "clearBreak", id }), [dispatch]);
   const stopAlarms = useCallback(() => dispatch({ t: "stopAlarms" }), [dispatch]);
   const save = useCallback((topic: Topic) => dispatch({ t: "save", topic }), [dispatch]);
+  const savePlan = useCallback((plan: Plan) => dispatch({ t: "savePlan", plan }), [dispatch]);
+  const removePlan = useCallback((id: string) => dispatch({ t: "removePlan", id }), [dispatch]);
+  const schedule = useCallback((planId: string, topic: Topic) => dispatch({ t: "schedule", planId, topic }), [dispatch]);
   const hide = useCallback((id: string, hidden: boolean) => dispatch({ t: "hide", id, hidden }), [dispatch]);
   const archive = useCallback((id: string) => dispatch({ t: "archive", id }), [dispatch]);
   const restore = useCallback((id: string) => dispatch({ t: "restore", id }), [dispatch]);
@@ -320,6 +330,12 @@ export function useTracker(roomId: string, demo = false) {
 
   return {
     topics: state.topics,
+    plans: state.plans ?? NO_PLANS,
+    /** Plan id to the time spent on it so far, running timers included. */
+    spentOnPlan,
+    savePlan,
+    removePlan,
+    schedule,
     log: live,
     now,
     hydrated: loaded,

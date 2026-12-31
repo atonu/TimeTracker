@@ -23,6 +23,14 @@ export const ThoughtIcon = ({ size = 18 }: { size?: number }) => (
   </svg>
 );
 
+/** A calendar page with two lines: the planner. */
+export const PlannerIcon = () => (
+  <svg {...base} width={16} height={16}>
+    <rect x="3.5" y="5" width="17" height="15.5" rx="2.5" />
+    <path d="M8 2.8v4M16 2.8v4M8 11.5h8M8 15.8h5" />
+  </svg>
+);
+
 export const PencilIcon = () => (
   <svg {...base} width={15} height={15}>
     <path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16v4z" />

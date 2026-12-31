@@ -16,7 +16,7 @@ export async function loadRoom(id: string) {
 }
 
 /** Operations that may create a room. Others on a missing room are ignored, so nothing empty is stored. */
-const CREATES = new Set(["save", "replace"]);
+const CREATES = new Set(["save", "replace", "savePlan"]);
 
 export async function applyRoomOp(id: string, op: Op, tz: unknown, device?: string): Promise<RoomView> {
   return locked(id, async () => {

@@ -22,6 +22,8 @@ export type Topic = {
   checkedAt?: number | null;
   /** The day (YYYY-MM-DD) this topic may run past its goal, chosen with "Keep going". */
   overDay?: string | null;
+  /** The planner entry this topic works towards. */
+  planId?: string | null;
 };
 
 export const isRinging = (t: Topic, now: number) => t.breakUntil != null && now >= t.breakUntil;

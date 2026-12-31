@@ -1,12 +1,14 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { playBurst, playChime, stopSound, unlockAudio } from "@/lib/alarm";
-import { COLORS, dayKey, fmtDuration, isRinging, keyToDate, shiftKey, uid, type Topic } from "@/lib/tracker";
+import { playChime, stopSound } from "@/lib/alarm";
+import { COLORS, dayKey, fmtDuration, keyToDate, shiftKey, uid, type Topic } from "@/lib/tracker";
 import { useAppearance } from "@/lib/useAppearance";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { checkDueAt, newRoomId } from "@/lib/room";
 import { rhythm, rhythmText } from "@/lib/rhythm";
+import { useSounds } from "@/lib/useSounds";
 import { LAST_ROOM_KEY, useTracker } from "@/lib/useTracker";
 import AppearancePanel from "./AppearancePanel";
 import HelpModal from "./HelpModal";
@@ -14,7 +16,7 @@ import Onboarding from "./Onboarding";
 import ArchiveDialog from "./ArchiveDialog";
 import ColumnLabel from "./ColumnLabel";
 import ColumnsPanel from "./ColumnsPanel";
-import { AlarmIcon, ArchiveIcon, BrushIcon, CollapseIcon, EyeIcon, ExpandIcon, HelpIcon, PlusIcon, ShareIcon, BellIcon, NotesIcon, ThoughtIcon } from "./icons";
+import { AlarmIcon, ArchiveIcon, BrushIcon, CollapseIcon, EyeIcon, ExpandIcon, HelpIcon, PlusIcon, ShareIcon, BellIcon, NotesIcon, ThoughtIcon, PlannerIcon } from "./icons";
 import GoalsDialog from "./GoalsDialog";
 import DayDialog, { DayFitPill } from "./DayFit";
 import DriftDialog from "./DriftDialog";
@@ -57,6 +59,9 @@ type Modal =
 export default function Tickwell({ roomId, demo = false }: { roomId: string; demo?: boolean }) {
   const {
     topics,
+    plans,
+    spentOnPlan,
+    schedule,
     log,
     now,
     hydrated,
@@ -331,56 +336,7 @@ export default function Tickwell({ roomId, demo = false }: { roomId: string; dem
     };
   }, [hydrated]);
 
-  // Browsers only allow sound after a gesture: unlock audio on the first interaction.
-  useEffect(() => {
-    const unlock = () => unlockAudio();
-    window.addEventListener("pointerdown", unlock);
-    window.addEventListener("keydown", unlock);
-    return () => {
-      window.removeEventListener("pointerdown", unlock);
-      window.removeEventListener("keydown", unlock);
-    };
-  }, []);
-
-  // Alarm sound: a 10 s chime when the break ends, then again every 5 minutes until stopped.
-  const played = useRef(new Map<string, number>());
-  useEffect(() => {
-    const ringing = topics.filter((t) => isRinging(t, now));
-    const ids = new Set(ringing.map((t) => t.id));
-    for (const id of [...played.current.keys()]) if (!ids.has(id)) played.current.delete(id);
-    if (ringing.length === 0) {
-      stopSound();
-      return;
-    }
-    for (const t of ringing) {
-      const elapsed = now - (t.breakUntil as number);
-      const cycle = Math.floor(elapsed / 300000);
-      const phase = elapsed % 300000;
-      if (phase < 10000 && played.current.get(t.id) !== cycle && playBurst(10 - phase / 1000)) {
-        played.current.set(t.id, cycle);
-      }
-    }
-  }, [now, topics]);
-
-  // Goal reached: play a soft chime once, the moment a topic's time for today runs out.
-  // The first load only records what is already done, so opening the app stays silent.
-  const doneBefore = useRef<Set<string> | null>(null);
-  useEffect(() => {
-    const key = dayKey(now);
-    const doneNow = new Set(
-      topics.filter((t) => !t.archivedAt && (log[key]?.[t.id] ?? 0) >= t.goalMs && t.goalMs > 0).map((t) => t.id),
-    );
-    if (doneBefore.current) {
-      for (const id of doneNow) if (!doneBefore.current.has(id)) playChime();
-    }
-    doneBefore.current = doneNow;
-  }, [log, topics, now]);
-
-  const ringingCount = topics.filter((t) => isRinging(t, now)).length;
-  const stopAll = () => {
-    stopSound();
-    stopAlarms();
-  };
+  const { ringingCount, stopAll } = useSounds({ topics, log, now, hydrated, stopAlarms });
 
   /** Flies the card away first, then applies the change so everything re-aligns. */
   const flyAway = useCallback((id: string, action: () => void) => {
@@ -725,6 +681,11 @@ export default function Tickwell({ roomId, demo = false }: { roomId: string; dem
             >
               <EyeIcon />
             </button>
+            {!demo && (
+              <Link className="btn-ghost planner-link" href={`/${roomId}/planner`} aria-label="Planner" title="Planner">
+                <PlannerIcon /> <span className="btn-label">Planner</span>
+              </Link>
+            )}
             <button className="btn-ghost" onClick={() => setModal({ kind: "archives" })} aria-label="Archives" title="Archives">
               <ArchiveIcon /> <span className="btn-label">Archives</span>
               {archivedList.length > 0 && <span className="count">{archivedList.length}</span>}
@@ -792,7 +753,7 @@ export default function Tickwell({ roomId, demo = false }: { roomId: string; dem
                           setModal({
                             kind: "confirm",
                             title: "Reset topic?",
-                            message: `This stops the timer on "${t.title}" and erases all of its recorded history. This can't be undone.`,
+                            message: `This stops the timer on "${t.title}" and erases all of its recorded history.${t.planId ? " Its hours go back to the planner." : ""} This can't be undone.`,
                             confirmLabel: "Reset",
                             danger: true,
                             onConfirm: () => reset(t.id),
@@ -988,6 +949,7 @@ export default function Tickwell({ roomId, demo = false }: { roomId: string; dem
           topic={modal.topic}
           rhythm={modal.topic ? rhythm(log, modal.topic.id, today) : null}
           onSave={save}
+          planner={demo ? null : { href: `/${roomId}/planner`, plans, spent: spentOnPlan, topics, onSchedule: schedule }}
           onDelete={(id) => {
             const t = topics.find((x) => x.id === id);
             if (t) deleteTopic(t);

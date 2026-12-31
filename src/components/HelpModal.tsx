@@ -55,6 +55,22 @@ export default function HelpModal({ onClose, onTour }: { onClose: () => void; on
         </section>
 
         <section>
+          <h3>Planner</h3>
+          <ol className="help-steps">
+            <li>
+              <b>Open Planner</b> from the top bar and give the big things a total, such as 30 hours for a book.
+            </li>
+            <li>
+              <b>Add to my day</b> turns one into a topic with a daily time. Or choose <b>Add from planner</b> when you
+              create a topic.
+            </li>
+            <li>
+              <b>Hours count down by themselves.</b> Time you track on that topic comes off its hours in the planner.
+            </li>
+          </ol>
+        </section>
+
+        <section>
           <h3>Staying on track</h3>
           <ol className="help-steps">
             <li>
